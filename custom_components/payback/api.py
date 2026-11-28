@@ -1016,6 +1016,9 @@ class PaybackClient:
         if self._cookies or not self.has_credentials:
             # The coupon centre renders the list server side; the POST route
             # rejects an empty body with HTTP 422, so the page is the source.
+            # Reload it for every poll, otherwise coupons added after the first
+            # successful fetch are never seen (and never auto activated).
+            self._coupon_page = None
             try:
                 return self._fetch_coupons_from_page()
             except (PaybackAuthError, PaybackWafError):
