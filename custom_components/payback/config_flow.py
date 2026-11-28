@@ -13,7 +13,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 
 from .api import (
@@ -106,33 +106,37 @@ def _merged_auth(
     return cookie, username, password
 
 
+async def _async_try_login(
+    hass: HomeAssistant, cookie: str, username: str, password: str
+) -> tuple[dict[str, str], PaybackAccount | None]:
+    """Validate the given credentials or cookie against PAYBACK.
+
+    Shared by the setup, reauth and options flows.
+    """
+    errors: dict[str, str] = {}
+    account: PaybackAccount | None = None
+
+    try:
+        client = PaybackClient(
+            session_cookie=cookie or None,
+            username=username or None,
+            password=password or None,
+        )
+        account = await hass.async_add_executor_job(client.fetch_account)
+    except PaybackAuthError:
+        errors["base"] = "invalid_auth"
+    except PaybackWafError:
+        errors["base"] = "waf_blocked"
+    except PaybackError:
+        errors["base"] = "cannot_connect"
+
+    return errors, account
+
+
 class PaybackConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for PAYBACK."""
 
     VERSION = 1
-
-    async def _async_try_login(
-        self, cookie: str, username: str, password: str
-    ) -> tuple[dict[str, str], PaybackAccount | None]:
-        """Validate the given credentials or cookie against PAYBACK."""
-        errors: dict[str, str] = {}
-        account: PaybackAccount | None = None
-
-        try:
-            client = PaybackClient(
-                session_cookie=cookie or None,
-                username=username or None,
-                password=password or None,
-            )
-            account = await self.hass.async_add_executor_job(client.fetch_account)
-        except PaybackAuthError:
-            errors["base"] = "invalid_auth"
-        except PaybackWafError:
-            errors["base"] = "waf_blocked"
-        except PaybackError:
-            errors["base"] = "cannot_connect"
-
-        return errors, account
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -144,8 +148,8 @@ class PaybackConfigFlow(ConfigFlow, domain=DOMAIN):
             if not cookie and not (username and password):
                 errors["base"] = "missing_auth"
             else:
-                errors, account = await self._async_try_login(
-                    cookie, username, password
+                errors, account = await _async_try_login(
+                    self.hass, cookie, username, password
                 )
                 if not errors and account is not None:
                     unique_id = (
@@ -198,8 +202,8 @@ class PaybackConfigFlow(ConfigFlow, domain=DOMAIN):
             if not cookie and not (username and password):
                 errors["base"] = "missing_auth"
             else:
-                errors, _account = await self._async_try_login(
-                    cookie, username, password
+                errors, _account = await _async_try_login(
+                    self.hass, cookie, username, password
                 )
                 if not errors:
                     if entry is not None:
@@ -242,8 +246,8 @@ class PaybackOptionsFlow(OptionsFlow):
             if not cookie and not (username and password):
                 errors["base"] = "missing_auth"
             else:
-                errors, _account = await self._async_try_login(
-                    cookie, username, password
+                errors, _account = await _async_try_login(
+                    self.hass, cookie, username, password
                 )
                 if not errors:
                     return self.async_create_entry(
