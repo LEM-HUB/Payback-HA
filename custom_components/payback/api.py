@@ -29,6 +29,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import date as _date
 from typing import Any, Iterable
 
 _LOGGER = logging.getLogger(__name__)
@@ -223,6 +224,8 @@ _POINT_JSON_RE = re.compile(
 )
 _TAG_RE = re.compile(r"<[^>]+>")
 
+_TOTAL_POINTS_RE = re.compile(r"([0-9][0-9.,]*)\s*°\s*P")
+
 _LABEL_PATTERNS = (
     (
         "blocked",
@@ -330,15 +333,28 @@ def parse_points(html: str) -> PaybackPoints:
             if bucket and bucket != "expiring" and bucket not in values:
                 values[bucket] = _parse_int(raw_value)
 
+    # The points page renders the balance as "8.096 °P" in a client payload.
+    # Explanatory texts also mention values like "1 °P", so take the largest.
+    if "total" not in values:
+        text = html_helper.unescape(_TAG_RE.sub(" ", html))
+        candidates = [
+            _parse_int(match) for match in _TOTAL_POINTS_RE.findall(text)
+        ]
+        candidates = [value for value in candidates if value]
+        if candidates:
+            values["total"] = max(candidates)
+
     if len(values) < 2:
-        text = _TAG_RE.sub(" ", html)
-        text = html_helper.unescape(text)
+        text = html_helper.unescape(_TAG_RE.sub(" ", html))
         for bucket, pattern in _LABEL_PATTERNS:
             if bucket in values:
                 continue
             match = re.search(pattern, text, re.IGNORECASE)
             if match:
-                values[bucket] = _parse_int(match.group(1))
+                parsed = _parse_int(match.group(1))
+                # A stray "0," from a text block is not a points value.
+                if parsed:
+                    values[bucket] = parsed
 
     if not values:
         raise PaybackApiError("Could not find any points information on the points page")
@@ -355,12 +371,19 @@ def parse_points(html: str) -> PaybackPoints:
     return PaybackPoints(total=total, available=available, blocked=blocked)
 
 
+_UNSET_VALUES = frozenset({"$undefined", "$null", "undefined", "null", "none"})
+
+
 def _first_string(raw: dict[str, Any], keys: Iterable[str]) -> str:
     """Return the first non-empty string value for one of ``keys``."""
     for key in keys:
         value = raw.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped or stripped.lower() in _UNSET_VALUES:
+                # React server payloads use ``"$undefined"`` for absent values.
+                continue
+            return stripped
         if isinstance(value, (int, float)):
             return str(value)
         if isinstance(value, list):
@@ -370,11 +393,38 @@ def _first_string(raw: dict[str, Any], keys: Iterable[str]) -> str:
     return ""
 
 
+_DATE_RE = re.compile(r"(\d{1,2})\.(\d{1,2})\.(\d{4})")
+
+
+def _validity_dates(text: str) -> tuple[str | None, str | None]:
+    """Turn ``Gültig bis 29.11.2026`` (or a range) into ISO dates."""
+    dates: list[str] = []
+    for day, month, year in _DATE_RE.findall(text):
+        try:
+            dates.append(_date(int(year), int(month), int(day)).isoformat())
+        except ValueError:
+            continue
+    if not dates:
+        return None, None
+    if "bis" in text.lower():
+        if len(dates) >= 2:
+            return dates[0], dates[1]
+        return None, dates[0]
+    return dates[0], dates[0]
+
+
 def parse_coupon(raw: dict[str, Any]) -> PaybackCoupon:
     """Convert one coupon JSON object into a :class:`PaybackCoupon`."""
     validity = raw.get("validity")
-    if not isinstance(validity, dict):
-        validity = {}
+    valid_from: str | None = raw.get("validFrom")
+    valid_to: str | None = raw.get("validTo")
+    if isinstance(validity, dict):
+        valid_from = validity.get("validFrom") or valid_from
+        valid_to = validity.get("validTo") or valid_to
+    elif isinstance(validity, str) and validity.strip():
+        # The web page ships a human readable string such as
+        # "Gültig bis 29.11.2026".
+        valid_from, valid_to = _validity_dates(validity)
 
     status_label = _first_string(raw, ("statusLabel",))
     status = _first_string(raw, ("status", "couponStatusText")).lower()
@@ -397,13 +447,13 @@ def parse_coupon(raw: dict[str, Any]) -> PaybackCoupon:
             buttons.append(
                 CouponButton(
                     type=str(item.get("type") or ""),
-                    label=item.get("label"),
+                    label=_first_string(item, ("label", "text")) or None,
                     action_url=item.get("action_url") or item.get("actionUrl"),
                 )
             )
 
     coupon_id = str(
-        raw.get("couponId") or raw.get("displayId") or raw.get("id") or ""
+        raw.get("couponId") or raw.get("id") or raw.get("displayId") or ""
     )
     coupon_key = str(raw.get("id") or coupon_id)
 
@@ -417,8 +467,8 @@ def parse_coupon(raw: dict[str, Any]) -> PaybackCoupon:
         status=status,
         coupon_type=_first_string(raw, ("couponType",)),
         status_label=status_label,
-        valid_from=validity.get("validFrom") or raw.get("validFrom"),
-        valid_to=validity.get("validTo") or raw.get("validTo"),
+        valid_from=valid_from,
+        valid_to=valid_to,
         buttons=buttons,
     )
 
@@ -546,6 +596,69 @@ def parse_mobile_account(payload: dict[str, Any]) -> PaybackAccount:
     )
 
 
+_OBJECT_START_RE = re.compile(r'\{"(?:id|displayId|couponId)"\s*:\s*"')
+_MAX_OBJECT_LENGTH = 12000
+
+
+def _iter_json_objects(text: str) -> Iterable[dict[str, Any]]:
+    """Yield complete JSON objects that start with a coupon-like key."""
+    for match in _OBJECT_START_RE.finditer(text):
+        start = match.start()
+        limit = min(len(text), start + _MAX_OBJECT_LENGTH)
+        depth = 0
+        in_string = False
+        escaped = False
+        end: int | None = None
+        for index in range(start, limit):
+            char = text[index]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+                continue
+            if char == '"':
+                in_string = True
+            elif char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    end = index + 1
+                    break
+        if end is None:
+            continue
+        try:
+            parsed = json.loads(text[start:end])
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            yield parsed
+
+
+_COUPON_FIELDS = frozenset({"status", "validity", "buttonList", "couponType"})
+
+
+def parse_coupons_from_html(html: str) -> list[PaybackCoupon]:
+    """Extract every coupon object embedded in the server rendered page."""
+    coupons: list[PaybackCoupon] = []
+    seen: set[str] = set()
+    for text in (html, *_iter_payload_strings(html)):
+        for raw in _iter_json_objects(text):
+            # Navigation and teaser objects share the ``id``/``label`` shape;
+            # only real coupons carry a status or validity.
+            if not _COUPON_FIELDS.intersection(raw):
+                continue
+            coupon = parse_coupon(raw)
+            if not coupon.id or not coupon.label or coupon.id in seen:
+                continue
+            seen.add(coupon.id)
+            coupons.append(coupon)
+    return coupons
+
+
 def _parse_meta(html: str, name: str) -> str | None:
     """Read a ``<meta name=... content=...>`` value."""
     pattern = re.compile(
@@ -599,6 +712,7 @@ class PaybackClient:
         self._rcid: str | None = None
         self._token: str | None = None
         self._mobile_failed = False
+        self._coupon_page: str | None = None
         if not self._cookies and not self.has_credentials:
             raise PaybackAuthError(
                 "Configure a PAYBACK session cookie or e-mail/customer number "
@@ -681,6 +795,22 @@ class PaybackClient:
         except (TypeError, ValueError):
             return
 
+    def _remember_tokens(self, response: Any) -> None:
+        """Pick up a rotated CSRF token from the response headers."""
+        headers = getattr(response, "headers", None)
+        if headers is None:
+            return
+        for name, attribute in (
+            ("X-Xsrf-Token", "_csrf"),
+            ("X-Page-Load-Rcid", "_rcid"),
+        ):
+            try:
+                value = headers.get(name) or headers.get(name.lower())
+            except Exception:  # noqa: BLE001 - header objects differ per version
+                continue
+            if value:
+                setattr(self, attribute, str(value).strip())
+
     def _check(self, response: Any, path: str) -> str:
         body = getattr(response, "text", "") or ""
         url = str(getattr(response, "url", f"{BASE_URL}{path}"))
@@ -698,6 +828,7 @@ class PaybackClient:
             raise PaybackAuthError(f"PAYBACK returned HTTP {status}")
         if status >= 400:
             raise PaybackApiError(f"PAYBACK returned HTTP {status} for {path}")
+        self._remember_tokens(response)
         return body
 
     def _get(self, path: str) -> str:
@@ -712,13 +843,27 @@ class PaybackClient:
 
     def _bootstrap(self) -> None:
         """Read the CSRF token required for the coupon API."""
-        page = self._get(COUPONS_PATH)
-        csrf = _parse_meta(page, "csrf_token")
-        rcid = _parse_meta(page, "rcid")
+        if self._coupon_page is None:
+            self._coupon_page = self._get(COUPONS_PATH)
+        page = self._coupon_page
+        csrf = _parse_meta(page, "csrf_token") or self._cookies.get(
+            "__Host-Xsrf-Token"
+        )
         if not csrf:
             raise PaybackApiError("Could not find the CSRF token on the coupon page")
         self._csrf = csrf
-        self._rcid = rcid
+        self._rcid = _parse_meta(page, "rcid")
+
+    def _fetch_coupons_from_page(self) -> list[PaybackCoupon]:
+        """Read the coupon list from the server rendered coupon page."""
+        if self._coupon_page is None:
+            self._coupon_page = self._get(COUPONS_PATH)
+        coupons = parse_coupons_from_html(self._coupon_page)
+        if not coupons:
+            # Stale page or a changed layout: reload once before giving up.
+            self._coupon_page = self._get(COUPONS_PATH)
+            coupons = parse_coupons_from_html(self._coupon_page)
+        return coupons
 
     def _post_api(self, path: str, payload: dict[str, Any]) -> Any:
         """POST JSON to a coupon API route, refreshing the CSRF token if needed."""
@@ -739,6 +884,7 @@ class PaybackClient:
             response = self._request("POST", path, json=payload, headers=headers)
             if response.status_code == 403 and attempt == 1:
                 self._csrf = None
+                self._coupon_page = None
                 continue
 
             body = self._check(response, path)
@@ -854,6 +1000,20 @@ class PaybackClient:
 
     def fetch_coupons(self) -> list[PaybackCoupon]:
         """Fetch all available eCoupons."""
+        if self._cookies or not self.has_credentials:
+            # The coupon centre renders the list server side; the POST route
+            # rejects an empty body with HTTP 422, so the page is the source.
+            try:
+                return self._fetch_coupons_from_page()
+            except (PaybackAuthError, PaybackWafError):
+                raise
+            except PaybackError as err:
+                _LOGGER.debug(
+                    "Could not read the coupons from the coupon page (%s); "
+                    "trying the coupon API",
+                    err,
+                )
+
         data = self._post_api(COUPON_LIST_PATH, {})
         if isinstance(data, list):
             items = data
@@ -912,6 +1072,7 @@ class PaybackClient:
             return
 
         self._post_api(COUPON_ACTIVATE_PATH, {"couponId": coupon_id})
+        self._coupon_page = None
 
     def activate_coupons(
         self,
