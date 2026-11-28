@@ -1,0 +1,65 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "PAYBACK",
+        "description": "Sign in with your PAYBACK e-mail address or customer number and password, or paste the complete `Cookie:` header of a logged-in browser session. At least one of the two is required; if both are given, the app login is tried first and the cookie is used as fallback.",
+        "data": {
+          "username": "E-mail address or customer number",
+          "password": "Password",
+          "session_cookie": "Session cookie (optional)",
+          "update_interval": "Update interval (minutes)",
+          "auto_activate": "Activate new coupons automatically"
+        }
+      },
+      "reauth_confirm": {
+        "title": "PAYBACK login rejected",
+        "description": "PAYBACK rejected the stored login or the session cookie has expired. Enter your password, a fresh cookie, or both.",
+        "data": {
+          "username": "E-mail address or customer number",
+          "password": "Password",
+          "session_cookie": "Session cookie (optional)"
+        }
+      }
+    },
+    "error": {
+      "missing_auth": "Enter your PAYBACK e-mail address/customer number and password, or a session cookie.",
+      "invalid_cookie": "The cookie is empty or could not be parsed.",
+      "invalid_auth": "The login was rejected by PAYBACK or the cookie has expired.",
+      "waf_blocked": "PAYBACK blocked the request with a bot challenge. Try again later or use a fresh cookie.",
+      "cannot_connect": "Could not reach PAYBACK."
+    },
+    "abort": {
+      "already_configured": "This PAYBACK account is already configured.",
+      "reauth_successful": "The login data was updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PAYBACK options",
+        "description": "Update the login data, the polling interval and the automatic coupon activation. Leave the password empty to keep the stored one.",
+        "data": {
+          "username": "E-mail address or customer number",
+          "password": "Password",
+          "session_cookie": "Session cookie (optional)",
+          "update_interval": "Update interval (minutes)",
+          "auto_activate": "Activate new coupons automatically"
+        }
+      }
+    },
+    "error": {
+      "missing_auth": "Enter your PAYBACK e-mail address/customer number and password, or a session cookie.",
+      "invalid_cookie": "The cookie is empty or could not be parsed.",
+      "invalid_auth": "The login was rejected by PAYBACK or the cookie has expired.",
+      "waf_blocked": "PAYBACK blocked the request with a bot challenge. Try again later or use a fresh cookie.",
+      "cannot_connect": "Could not reach PAYBACK."
+    }
+  },
+  "issues": {
+    "connection_error": {
+      "title": "PAYBACK connection problem",
+      "description": "The integration could not reach PAYBACK: {error}\n\nRequests are paused with exponential backoff and the last known data is served meanwhile. The integration retries automatically."
+    }
+  }
+}

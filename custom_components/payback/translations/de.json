@@ -1,0 +1,65 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "PAYBACK",
+        "description": "Melde dich mit deiner PAYBACK E-Mail-Adresse bzw. Kundennummer und Passwort an, oder füge den vollständigen `Cookie:`-Header einer im Browser eingeloggten Sitzung von payback.de ein. Mindestens eines von beidem ist nötig; sind beide hinterlegt, wird zuerst der App-Login versucht und der Cookie als Rückfallweg genutzt.",
+        "data": {
+          "username": "E-Mail-Adresse oder Kundennummer",
+          "password": "Passwort",
+          "session_cookie": "Session-Cookie (optional)",
+          "update_interval": "Aktualisierungsintervall (Minuten)",
+          "auto_activate": "Neue Coupons automatisch aktivieren"
+        }
+      },
+      "reauth_confirm": {
+        "title": "PAYBACK Login abgelehnt",
+        "description": "PAYBACK hat die gespeicherten Zugangsdaten abgelehnt oder der Session-Cookie ist abgelaufen. Gib dein Passwort, einen frischen Cookie oder beides ein.",
+        "data": {
+          "username": "E-Mail-Adresse oder Kundennummer",
+          "password": "Passwort",
+          "session_cookie": "Session-Cookie (optional)"
+        }
+      }
+    },
+    "error": {
+      "missing_auth": "Gib deine PAYBACK E-Mail-Adresse/Kundennummer und dein Passwort ein, oder einen Session-Cookie.",
+      "invalid_cookie": "Der Cookie ist leer oder konnte nicht gelesen werden.",
+      "invalid_auth": "Der Login wurde von PAYBACK abgelehnt oder der Cookie ist abgelaufen.",
+      "waf_blocked": "PAYBACK hat die Anfrage mit einer Bot-Prüfung blockiert. Versuche es später erneut oder nutze einen frischen Cookie.",
+      "cannot_connect": "PAYBACK ist nicht erreichbar."
+    },
+    "abort": {
+      "already_configured": "Dieses PAYBACK Konto ist bereits eingerichtet.",
+      "reauth_successful": "Die Zugangsdaten wurden aktualisiert."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PAYBACK Optionen",
+        "description": "Zugangsdaten, Abfrageintervall und automatische Coupon-Aktivierung anpassen. Passwort leer lassen, um das gespeicherte zu behalten.",
+        "data": {
+          "username": "E-Mail-Adresse oder Kundennummer",
+          "password": "Passwort",
+          "session_cookie": "Session-Cookie (optional)",
+          "update_interval": "Aktualisierungsintervall (Minuten)",
+          "auto_activate": "Neue Coupons automatisch aktivieren"
+        }
+      }
+    },
+    "error": {
+      "missing_auth": "Gib deine PAYBACK E-Mail-Adresse/Kundennummer und dein Passwort ein, oder einen Session-Cookie.",
+      "invalid_cookie": "Der Cookie ist leer oder konnte nicht gelesen werden.",
+      "invalid_auth": "Der Login wurde von PAYBACK abgelehnt oder der Cookie ist abgelaufen.",
+      "waf_blocked": "PAYBACK hat die Anfrage mit einer Bot-Prüfung blockiert. Versuche es später erneut oder nutze einen frischen Cookie.",
+      "cannot_connect": "PAYBACK ist nicht erreichbar."
+    }
+  },
+  "issues": {
+    "connection_error": {
+      "title": "Verbindungsproblem mit PAYBACK",
+      "description": "Die Integration konnte PAYBACK nicht erreichen: {error}\n\nDie Anfragen pausieren mit exponentiellem Backoff, bis dahin werden die zuletzt bekannten Daten angezeigt. Die Integration versucht es automatisch erneut."
+    }
+  }
+}

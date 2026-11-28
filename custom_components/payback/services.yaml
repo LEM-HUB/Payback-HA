@@ -1,0 +1,11 @@
+activate_all_coupons:
+  name: Alle Coupons aktivieren
+  description: Aktiviert alle noch nicht aktivierten PAYBACK Coupons.
+  fields:
+    config_entry_id:
+      name: Konto
+      description: Optional. Ohne Auswahl werden alle konfigurierten PAYBACK Konten aktualisiert.
+      required: false
+      selector:
+        config_entry:
+          integration: payback
