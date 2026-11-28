@@ -225,6 +225,7 @@ _POINT_JSON_RE = re.compile(
 _TAG_RE = re.compile(r"<[^>]+>")
 
 _TOTAL_POINTS_RE = re.compile(r"([0-9][0-9.,]*)\s*°\s*P")
+_POINTS_SPLIT_RE = re.compile(r'(?:availablePoints|blockedPoints)\\*"\s*:\s*[0-9]')
 
 _LABEL_PATTERNS = (
     (
@@ -713,6 +714,7 @@ class PaybackClient:
         self._token: str | None = None
         self._mobile_failed = False
         self._coupon_page: str | None = None
+        self._warned_reduced_page = False
         if not self._cookies and not self.has_credentials:
             raise PaybackAuthError(
                 "Configure a PAYBACK session cookie or e-mail/customer number "
@@ -973,6 +975,17 @@ class PaybackClient:
         """Fetch the points page and return points, card number and name."""
         page = self._get(POINTS_PATH)
         points = parse_points(page)
+
+        # A session the WAF does not fully trust gets a reduced page without the
+        # available/blocked split, which would silently report 0 blocked points.
+        if not _POINTS_SPLIT_RE.search(page):
+            if not self._warned_reduced_page:
+                self._warned_reduced_page = True
+                _LOGGER.warning(
+                    "PAYBACK returned the points page without its available/blocked "
+                    "breakdown, so blocked points are reported as 0. Copy a fresh "
+                    "session cookie from a logged-in payback.de tab to fix this"
+                )
 
         card_number = None
         for pattern in (
